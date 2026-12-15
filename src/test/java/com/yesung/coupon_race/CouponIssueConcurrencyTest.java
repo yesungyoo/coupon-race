@@ -2,6 +2,14 @@ package com.yesung.coupon_race;
 
 import com.yesung.coupon_race.coupon.application.CouponIssueResult;
 import com.yesung.coupon_race.coupon.application.CouponIssueService;
+import com.yesung.coupon_race.coupon.application.redis.RedisCouponInitializer;
+import com.yesung.coupon_race.coupon.infrastructure.RedisCouponRepository;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Order;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import com.yesung.coupon_race.coupon.domain.Coupon;
 import com.yesung.coupon_race.coupon.domain.CouponIssue;
 import com.yesung.coupon_race.coupon.infrastructure.CouponIssueRepository;
@@ -35,13 +43,22 @@ import static com.yesung.coupon_race.coupon.application.CouponIssueResult.*;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 
+@Tag("concurrency")
 @SpringBootTest(properties = "spring.datasource.hikari.maximum-pool-size=64")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @DirtiesContext
 @Import(TestcontainersConfiguration.class)
 abstract class CouponIssueConcurrencyTest {
 
-    abstract boolean pessimistic();
+    boolean pessimistic() {
+        return false;
+    }
+
+    void initialize(Coupon coupon) {}
+
+    void verifyStorage(long id, int remaining, List<Long> winners) {}
+
+    private static final int MEASUREMENTS = 5;
 
     private static final int POOL_SIZE = 32;
     private static final int STOCK = 100;
@@ -52,7 +69,7 @@ abstract class CouponIssueConcurrencyTest {
     @Autowired CouponIssueRepository issues;
     @Autowired TestDataCleaner cleaner;
     @Autowired EntityManagerFactory entityManagerFactory;
-    private final ConcurrentLinkedQueue<Integer> trace = new ConcurrentLinkedQueue<>();
+    final ConcurrentLinkedQueue<Integer> trace = new ConcurrentLinkedQueue<>();
     @Autowired HikariDataSource pool;
 
     @Test
@@ -85,10 +102,12 @@ abstract class CouponIssueConcurrencyTest {
     }
 
     private void runScenario(int requests, boolean sameUser) throws Exception {
-        for (int round = 0; round <= 1; round++) {
+        for (int round = 0; round <= MEASUREMENTS; round++) {
             cleaner.cleanAll();
             trace.clear();
-            long id = coupons.saveAndFlush(new Coupon("Race", STOCK)).getId();
+            Coupon coupon = coupons.saveAndFlush(new Coupon("Race", STOCK));
+            initialize(coupon);
+            long id = coupon.getId();
             var time = ZonedDateTime.now(ZoneId.of("Asia/Seoul"));
             Batch batch = execute(id, requests, sameUser);
             int remaining = verify(id, requests, sameUser, batch.responses());
@@ -98,8 +117,8 @@ abstract class CouponIssueConcurrencyTest {
                     counts.put(result, 0);
                 }
                 batch.responses().forEach(response -> counts.merge(response.result(), 1, Integer::sum));
-                System.out.printf("RACE %s %s requests=%d ms=%.3f %s remaining=%d pool=%d java=%s%n",
-                        time, getClass().getSimpleName(), requests, batch.nanos() / 1_000_000.0,
+                System.out.printf(java.util.Locale.ROOT, "RACE %s %s round=%d requests=%d ms=%.3f %s remaining=%d pool=%d java=%s%n",
+                        time, getClass().getSimpleName(), round, requests, batch.nanos() / 1_000_000.0,
                         counts, remaining, pool.getMaximumPoolSize(), Runtime.version());
             }
         }
@@ -174,6 +193,7 @@ abstract class CouponIssueConcurrencyTest {
         int remaining = coupons.findById(id).orElseThrow().getRemainingQuantity();
         assertThat(remaining).isNotNegative();
         assertThat(remaining + history.size()).isEqualTo(STOCK);
+        verifyStorage(id, remaining, winners);
         assertThat(trace.stream().sorted().toList())
                 .containsExactlyElementsOf(IntStream.range(remaining, STOCK).boxed().toList());
         return remaining;
@@ -183,6 +203,7 @@ abstract class CouponIssueConcurrencyTest {
     private record Batch(List<Response> responses, long nanos) {}
 }
 
+@Order(1)
 @TestPropertySource(properties = "coupon.issue.strategy=pessimistic")
 class PessimisticCouponIssueConcurrencyTest extends CouponIssueConcurrencyTest {
     @Override
@@ -191,10 +212,57 @@ class PessimisticCouponIssueConcurrencyTest extends CouponIssueConcurrencyTest {
     }
 }
 
+@Order(2)
 @TestPropertySource(properties = {"coupon.issue.strategy=optimistic", "coupon.issue.optimistic.max-retries=3"})
-class OptimisticCouponIssueConcurrencyTest extends CouponIssueConcurrencyTest {
+class OptimisticCouponIssueConcurrencyTest extends CouponIssueConcurrencyTest {}
+
+@Order(3)
+@TestPropertySource(properties = "coupon.issue.strategy=redis")
+@Import(RedisCouponIssueConcurrencyTest.TraceConfig.class)
+class RedisCouponIssueConcurrencyTest extends CouponIssueConcurrencyTest {
+
+    @Autowired RedisCouponInitializer initializer;
+    @Autowired StringRedisTemplate redis;
+    @Autowired StockRecorder recorder;
+
     @Override
-    boolean pessimistic() {
-        return false;
+    void initialize(Coupon coupon) {
+        recorder.remaining = trace;
+        initializer.initialize(coupon);
+    }
+
+    @Override
+    void verifyStorage(long id, int remaining, List<Long> winners) {
+        String prefix = "coupon:{" + id + "}:";
+        assertThat(redis.opsForValue().get(prefix + "stock")).isEqualTo(Integer.toString(remaining));
+        assertThat(redis.opsForSet().members(prefix + "issued"))
+                .containsExactlyInAnyOrderElementsOf(winners.stream().map(Object::toString).toList());
+    }
+
+    // Bulk JPQL updates bypass Hibernate POST_UPDATE. Capture DECR without a second Redis read.
+    static class StockRecorder extends RedisCouponRepository {
+        private ConcurrentLinkedQueue<Integer> remaining;
+
+        StockRecorder(StringRedisTemplate redis) {
+            super(redis);
+        }
+
+        @Override
+        public long issue(Long id, Long user) {
+            long result = super.issue(id, user);
+            if (result >= 0) {
+                remaining.add(Math.toIntExact(result));
+            }
+            return result;
+        }
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class TraceConfig {
+        @Bean
+        @Primary
+        StockRecorder stockRecorder(StringRedisTemplate redis) {
+            return new StockRecorder(redis);
+        }
     }
 }

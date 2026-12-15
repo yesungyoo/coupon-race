@@ -36,5 +36,23 @@ dependencies {
 }
 
 tasks.named('test') {
-	useJUnitPlatform()
+	useJUnitPlatform {
+		excludeTags 'concurrency'
+	}
+}
+
+tasks.register('concurrencyTest', Test) {
+	group = 'verification'
+	description = 'Measure coupon issuance under concurrent load'
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform {
+		includeTags 'concurrency'
+	}
+	maxParallelForks = 1
+	systemProperty 'junit.jupiter.execution.parallel.enabled', 'false'
+	systemProperty 'junit.jupiter.testclass.order.default', 'org.junit.jupiter.api.ClassOrderer$OrderAnnotation'
+	outputs.upToDateWhen { false }
+	outputs.doNotCacheIf('Always measure live requests') { true }
+	shouldRunAfter tasks.named('test')
 }

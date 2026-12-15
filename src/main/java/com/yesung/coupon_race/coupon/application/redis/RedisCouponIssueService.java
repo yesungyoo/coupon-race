@@ -22,12 +22,14 @@ public class RedisCouponIssueService implements CouponIssueService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public CouponIssueResult issue(Long couponId, Long userId) {
         long code = redis.issue(couponId, userId);
+        if (code >= 0) {
+            return persist(couponId, userId);
+        }
         return switch (Math.toIntExact(code)) {
             case -4 -> throw new IllegalStateException("Redis stock not initialized for coupon " + couponId);
             case -3 -> BLACKLISTED;
             case -2 -> ALREADY_ISSUED;
             case -1 -> OUT_OF_STOCK;
-            case 1 -> persist(couponId, userId);
             default -> throw new IllegalStateException("Unexpected issue script result: " + code);
         };
     }

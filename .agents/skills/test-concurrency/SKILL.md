@@ -31,11 +31,13 @@ description: 선착순 쿠폰 발급 동시성 테스트를 작성하거나 실�
 Docker를 준비하고 테스트 클래스 이름은 `ConcurrencyTest`로 끝나게 한다. 프로젝트 루트의 PowerShell에서 실행한다.
 
 ```powershell
-.\gradlew.bat test --tests '*ConcurrencyTest' --rerun-tasks
 .\gradlew.bat test
+.\gradlew.bat concurrencyTest
 ```
 
 서비스 실행 풀은 32개, HikariCP 최대 연결 수는 64개로 고정한다. 세 방식에 동일한 장비, 연결 풀 설정, 제한 시간, 워밍업 횟수와 측정 횟수를 적용한다. 컨테이너 시작과 데이터 준비 시간은 제외한다. 전체 테스트 통과 전에는 다음 기능으로 넘어가지 않는다.
+
+`@Tag("concurrency")`가 붙은 테스트는 전용 태스크에서만 실행한다. 각 방식과 시나리오별로 워밍업 1회 후 5회 측정한다. 처리 시간은 평균, 최소, 최대를 구하고 결과 건수는 회차별로 기록한다. CPU, 메모리, Docker 리소스를 함께 남긴다.
 
 ## 3. 결과 기록
 

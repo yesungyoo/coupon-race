@@ -35,6 +35,7 @@ public class RedisCouponRepository {
         redis.opsForValue().setIfAbsent(stock(Objects.requireNonNull(id)), Integer.toString(remaining));
     }
 
+    /** Returns the stock after DECR on success, or a negative rejection code. */
     public long issue(Long id, Long user) {
         return Objects.requireNonNull(redis.execute(ISSUE,
                 List.of(stock(id), issued(id), BLACKLIST), user.toString()));

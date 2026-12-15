@@ -56,5 +56,6 @@ Java 21, Spring Boot 4.2, Gradle(Groovy DSL), MySQL, Redis, JPA, Lombok, Testcon
 | --- | --- |
 | Java 버전 확인 | `java -version` |
 | Gradle 및 JVM 확인 | `.\gradlew.bat --version` |
-| 전체 테스트 | `.\gradlew.bat test` |
+| 기본 테스트 (동시성 제외) | `.\gradlew.bat test` |
+| 동시성 테스트 및 비교 측정 | `.\gradlew.bat concurrencyTest` |
 | 테스트 포함 빌드 | `.\gradlew.bat build` |

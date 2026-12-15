@@ -6,6 +6,6 @@ local stock = redis.call('GET', KEYS[1])
 if not stock then return -4 end
 if tonumber(stock) <= 0 then return -1 end
 
-redis.call('DECR', KEYS[1])
+local remaining = redis.call('DECR', KEYS[1])
 redis.call('SADD', KEYS[2], user)
-return 1
+return remaining
