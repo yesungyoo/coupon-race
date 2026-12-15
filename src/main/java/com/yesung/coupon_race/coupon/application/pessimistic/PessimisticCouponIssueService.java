@@ -10,18 +10,14 @@ import com.yesung.coupon_race.coupon.infrastructure.CouponRepository;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.sql.SQLException;
+import static com.yesung.coupon_race.coupon.infrastructure.MySqlErrors.isDuplicateKeyViolation;
 
-@Service
 @RequiredArgsConstructor
 public class PessimisticCouponIssueService implements CouponIssueService {
-
-    private static final int MYSQL_DUPLICATE_ENTRY = 1062;
 
     private final BlacklistRepository blacklistRepository;
     private final CouponRepository couponRepository;
@@ -38,8 +34,7 @@ public class PessimisticCouponIssueService implements CouponIssueService {
         try {
             return transactionTemplate.execute(status -> issueInTransaction(couponId, userId));
         } catch (DataIntegrityViolationException e) {
-            if (e.getMostSpecificCause() instanceof SQLException sql
-                    && sql.getErrorCode() == MYSQL_DUPLICATE_ENTRY) {
+            if (isDuplicateKeyViolation(e)) {
                 return CouponIssueResult.ALREADY_ISSUED;
             }
             throw e;

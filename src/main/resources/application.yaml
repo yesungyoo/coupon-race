@@ -1,3 +1,9 @@
 spring:
   application:
     name: coupon-race
+
+coupon:
+  issue:
+    strategy: pessimistic
+    optimistic:
+      max-retries: 3

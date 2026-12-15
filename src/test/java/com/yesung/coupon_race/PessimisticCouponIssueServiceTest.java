@@ -16,7 +16,7 @@ import org.springframework.context.annotation.Import;
 import static com.yesung.coupon_race.coupon.application.CouponIssueResult.*;
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest
+@SpringBootTest(properties = "coupon.issue.strategy=pessimistic")
 @Import(TestcontainersConfiguration.class)
 class PessimisticCouponIssueServiceTest {
 
