@@ -8,7 +8,7 @@ public record CouponIssueProperties(
         @DefaultValue("pessimistic") Strategy strategy,
         @DefaultValue Optimistic optimistic) {
 
-    public enum Strategy { PESSIMISTIC, OPTIMISTIC }
+    public enum Strategy { PESSIMISTIC, OPTIMISTIC, REDIS }
 
     public record Optimistic(@DefaultValue("3") int maxRetries) {
         public Optimistic {
