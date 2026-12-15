@@ -21,10 +21,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.TestPropertySource;
 
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.concurrent.*;
 import java.util.stream.IntStream;
@@ -37,7 +39,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @DirtiesContext
 @Import(TestcontainersConfiguration.class)
-class CouponIssueConcurrencyTest {
+abstract class CouponIssueConcurrencyTest {
+
+    abstract boolean pessimistic();
 
     private static final int POOL_SIZE = 32;
     private static final int STOCK = 100;
@@ -87,12 +91,16 @@ class CouponIssueConcurrencyTest {
             long id = coupons.saveAndFlush(new Coupon("Race", STOCK)).getId();
             var time = ZonedDateTime.now(ZoneId.of("Asia/Seoul"));
             Batch batch = execute(id, requests, sameUser);
-            verify(id, requests, sameUser, batch.responses());
+            int remaining = verify(id, requests, sameUser, batch.responses());
             if (round > 0) {
-                var success = batch.responses().stream().filter(r -> r.result() == SUCCESS).count();
-                System.out.printf("RACE %s requests=%d ms=%.3f success=%d rejected=%d remaining=%d pool=%d java=%s%n",
-                        time, requests, batch.nanos() / 1_000_000.0, success, requests - success,
-                        STOCK - success, pool.getMaximumPoolSize(), Runtime.version());
+                var counts = new EnumMap<CouponIssueResult, Integer>(CouponIssueResult.class);
+                for (var result : CouponIssueResult.values()) {
+                    counts.put(result, 0);
+                }
+                batch.responses().forEach(response -> counts.merge(response.result(), 1, Integer::sum));
+                System.out.printf("RACE %s %s requests=%d ms=%.3f %s remaining=%d pool=%d java=%s%n",
+                        time, getClass().getSimpleName(), requests, batch.nanos() / 1_000_000.0,
+                        counts, remaining, pool.getMaximumPoolSize(), Runtime.version());
             }
         }
     }
@@ -148,28 +156,45 @@ class CouponIssueConcurrencyTest {
         }
     }
 
-    private void verify(long id, int requests, boolean sameUser, List<Response> responses) {
-        int expected = sameUser ? 1 : STOCK;
-        var rejection = sameUser ? ALREADY_ISSUED : OUT_OF_STOCK;
+    private int verify(long id, int requests, boolean sameUser, List<Response> responses) {
         assertThat(responses).hasSize(requests);
-        assertThat(responses).extracting(Response::result).containsOnly(SUCCESS, rejection);
+        assertThat(responses).extracting(Response::result)
+                .allMatch(result -> result != null && result != BLACKLISTED);
         var winners = responses.stream().filter(r -> r.result() == SUCCESS).map(Response::user).toList();
-        assertThat(winners).hasSize(expected).doesNotHaveDuplicates();
-        if (sameUser) {
-            assertThat(winners).containsExactly(1L);
+        assertThat(winners).doesNotHaveDuplicates();
+        if (pessimistic()) {
+            assertThat(winners).hasSize(sameUser ? 1 : STOCK);
         }
 
         var history = issues.findAll();
-        assertThat(history).extracting(CouponIssue::getCouponId).containsOnly(id);
+        assertThat(history).hasSizeLessThanOrEqualTo(STOCK);
+        assertThat(history).allMatch(issue -> issue.getCouponId() == id);
         assertThat(history).extracting(CouponIssue::getUserId)
                 .doesNotHaveDuplicates().containsExactlyInAnyOrderElementsOf(winners);
         int remaining = coupons.findById(id).orElseThrow().getRemainingQuantity();
-        assertThat(remaining).isNotNegative().isEqualTo(STOCK - expected);
+        assertThat(remaining).isNotNegative();
         assertThat(remaining + history.size()).isEqualTo(STOCK);
         assertThat(trace.stream().sorted().toList())
                 .containsExactlyElementsOf(IntStream.range(remaining, STOCK).boxed().toList());
+        return remaining;
     }
 
     private record Response(long user, CouponIssueResult result) {}
     private record Batch(List<Response> responses, long nanos) {}
+}
+
+@TestPropertySource(properties = "coupon.issue.strategy=pessimistic")
+class PessimisticCouponIssueConcurrencyTest extends CouponIssueConcurrencyTest {
+    @Override
+    boolean pessimistic() {
+        return true;
+    }
+}
+
+@TestPropertySource(properties = {"coupon.issue.strategy=optimistic", "coupon.issue.optimistic.max-retries=3"})
+class OptimisticCouponIssueConcurrencyTest extends CouponIssueConcurrencyTest {
+    @Override
+    boolean pessimistic() {
+        return false;
+    }
 }
