@@ -5,6 +5,8 @@ Java 21, Spring Boot 4.2, Gradle(Groovy DSL), MySQL, Redis, JPA, Lombok, Testcon
 
 ## 설계
 
+단일 Spring Boot 애플리케이션(모놀리식)이며 레이어드 아키텍처를 따른다. 의존 방향은 api → application → domain, infrastructure이다. domain은 다른 계층에 의존하지 않는다.
+
 세 구현체는 모두 `CouponIssueService`를 구현한다. 호출자는 인터페이스에만 의존하며 Spring 설정으로 활성 구현체 하나만 교체한다. 요청, 응답, 발급 정책과 실패 분류는 공통으로 유지한다.
 
 - 비관적 락은 `@Lock(LockModeType.PESSIMISTIC_WRITE)`로 재고 행을 잠근 뒤 트랜잭션 안에서 검증하고 발급한다.
