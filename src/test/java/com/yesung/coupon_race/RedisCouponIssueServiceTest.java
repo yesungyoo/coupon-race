@@ -10,6 +10,7 @@ import com.yesung.coupon_race.coupon.infrastructure.CouponIssueRepository;
 import com.yesung.coupon_race.coupon.infrastructure.CouponRepository;
 import com.yesung.coupon_race.coupon.infrastructure.RedisCouponRepository;
 import com.yesung.coupon_race.support.TestDataCleaner;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,6 +18,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import static com.yesung.coupon_race.coupon.application.CouponIssueResult.*;
 import static org.assertj.core.api.Assertions.*;
@@ -35,6 +38,7 @@ class RedisCouponIssueServiceTest {
     @Autowired RedisCouponRepository scripts;
     @Autowired StringRedisTemplate redis;
     @Autowired TestDataCleaner cleaner;
+    @Autowired EntityManager entityManager;
 
     @BeforeEach
     void reset() {
@@ -88,6 +92,27 @@ class RedisCouponIssueServiceTest {
     }
 
     @Test
+    void keepsRedisReservationWhenCommitResponseIsLost() {
+        Coupon coupon = create(10);
+        doAnswer(invocation -> {
+            CouponIssue issue = invocation.getArgument(0);
+            entityManager.persist(issue);
+            entityManager.flush();
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    throw new IllegalStateException("Commit response lost");
+                }
+            });
+            return issue;
+        }).when(issues).saveAndFlush(any(CouponIssue.class));
+
+        assertThat(service.issue(coupon.getId(), 1L)).isEqualTo(SUCCESS);
+        verify(issues).existsByCouponIdAndUserId(coupon.getId(), 1L);
+        assertState(coupon, 9, "1");
+    }
+
+    @Test
     void rollsBackAndCompensatesOnceOnInsertFailure() {
         Coupon coupon = create(10);
         var failure = new IllegalStateException("Insert failed");
@@ -106,6 +131,19 @@ class RedisCouponIssueServiceTest {
         redis.delete("coupon:{" + coupon.getId() + "}:issued");
         assertThat(service.issue(coupon.getId(), 1L)).isEqualTo(ALREADY_ISSUED);
         assertState(coupon, 9, "1");
+    }
+
+    @Test
+    void reconcilesStaleStockInsteadOfRestoringItOnEveryRequest() {
+        Coupon coupon = create(1);
+        Long id = coupon.getId();
+        assertThat(service.issue(id, 1L)).isEqualTo(SUCCESS);
+        redis.opsForValue().set("coupon:{" + id + "}:stock", "5");
+
+        assertThat(service.issue(id, 2L)).isEqualTo(OUT_OF_STOCK);
+        assertState(coupon, 0, "1");
+        assertThat(service.issue(id, 3L)).isEqualTo(OUT_OF_STOCK);
+        assertState(coupon, 0, "1");
     }
 
     @Test

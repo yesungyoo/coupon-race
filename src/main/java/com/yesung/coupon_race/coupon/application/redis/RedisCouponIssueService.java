@@ -41,7 +41,29 @@ public class RedisCouponIssueService implements CouponIssueService {
         } catch (RuntimeException failure) {
             boolean duplicate = failure instanceof DataIntegrityViolationException violation
                     && MySqlErrors.isDuplicateKeyViolation(violation);
+            // A duplicate refers to an earlier issuance, not a lost commit response.
+            if (!duplicate && !(failure instanceof CouponStockMismatchException)) {
+                try {
+                    if (worker.isIssued(couponId, userId)) {
+                        log.warn("MySQL issuance confirmed after save error for coupon {} and user {}",
+                                couponId, userId, failure);
+                        return SUCCESS;
+                    }
+                } catch (RuntimeException verification) {
+                    failure.addSuppressed(verification);
+                    log.error("Cannot verify issuance for coupon {} and user {}, skipping compensation",
+                            couponId, userId, failure);
+                    throw failure;
+                }
+            }
             try {
+                if (failure instanceof CouponStockMismatchException) {
+                    int remaining = worker.remainingStock(couponId);
+                    log.warn("Stock mismatch for coupon {} and user {}, resetting Redis stock to {}",
+                            couponId, userId, remaining);
+                    redis.reconcileStock(couponId, userId, remaining);
+                    return OUT_OF_STOCK;
+                }
                 redis.compensate(couponId, userId, duplicate);
             } catch (RuntimeException compensation) {
                 var error = new IllegalStateException("Redis compensation failed", compensation);

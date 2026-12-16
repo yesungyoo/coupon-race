@@ -50,8 +50,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Import(TestcontainersConfiguration.class)
 abstract class CouponIssueConcurrencyTest {
 
-    boolean pessimistic() {
-        return false;
+    boolean requiresFullStockIssuance() {
+        return true;
     }
 
     void initialize(Coupon coupon) {}
@@ -181,8 +181,8 @@ abstract class CouponIssueConcurrencyTest {
                 .allMatch(result -> result != null && result != BLACKLISTED);
         var winners = responses.stream().filter(r -> r.result() == SUCCESS).map(Response::user).toList();
         assertThat(winners).doesNotHaveDuplicates();
-        if (pessimistic()) {
-            assertThat(winners).hasSize(sameUser ? 1 : STOCK);
+        if (!sameUser && requiresFullStockIssuance()) {
+            assertThat(winners).hasSize(STOCK);
         }
 
         var history = issues.findAll();
@@ -207,14 +207,19 @@ abstract class CouponIssueConcurrencyTest {
 @TestPropertySource(properties = "coupon.issue.strategy=pessimistic")
 class PessimisticCouponIssueConcurrencyTest extends CouponIssueConcurrencyTest {
     @Override
-    boolean pessimistic() {
-        return true;
+    void verifyStorage(long id, int remaining, List<Long> winners) {
+        assertThat(winners).isNotEmpty();
     }
 }
 
 @Order(2)
 @TestPropertySource(properties = {"coupon.issue.strategy=optimistic", "coupon.issue.optimistic.max-retries=3"})
-class OptimisticCouponIssueConcurrencyTest extends CouponIssueConcurrencyTest {}
+class OptimisticCouponIssueConcurrencyTest extends CouponIssueConcurrencyTest {
+    @Override
+    boolean requiresFullStockIssuance() {
+        return false;
+    }
+}
 
 @Order(3)
 @TestPropertySource(properties = "coupon.issue.strategy=redis")

@@ -42,8 +42,15 @@ public class RedisCouponRepository {
     }
 
     public void compensate(Long id, Long user, boolean keepIssued) {
-        Long result = redis.execute(COMPENSATE, List.of(stock(id), issued(id)),
-                user.toString(), keepIssued ? "1" : "0");
+        compensate(id, user.toString(), keepIssued ? "1" : "0");
+    }
+
+    public void reconcileStock(Long id, Long user, int remaining) {
+        compensate(id, user.toString(), "reset", Integer.toString(remaining));
+    }
+
+    private void compensate(Long id, String... args) {
+        Long result = redis.execute(COMPENSATE, List.of(stock(id), issued(id)), (Object[]) args);
         if (result == null || result < 0) {
             throw new IllegalStateException("Cannot restore Redis stock for coupon " + id);
         }
