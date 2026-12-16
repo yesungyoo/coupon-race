@@ -50,10 +50,11 @@ public class RedisCouponIssueService implements CouponIssueService {
                         return SUCCESS;
                     }
                 } catch (RuntimeException verification) {
-                    failure.addSuppressed(verification);
-                    log.error("Cannot verify issuance for coupon {} and user {}, skipping compensation",
-                            couponId, userId, failure);
-                    throw failure;
+                    if (verification != failure) {
+                        failure.addSuppressed(verification);
+                    }
+                    log.warn("Cannot verify issuance for coupon {} and user {}, compensating Redis",
+                            couponId, userId, verification);
                 }
             }
             try {

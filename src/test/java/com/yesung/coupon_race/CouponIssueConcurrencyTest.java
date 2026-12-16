@@ -175,13 +175,19 @@ abstract class CouponIssueConcurrencyTest {
         }
     }
 
+    private boolean expectsExactlyOneWinner(boolean sameUser) {
+        return sameUser;
+    }
+
     private int verify(long id, int requests, boolean sameUser, List<Response> responses) {
         assertThat(responses).hasSize(requests);
         assertThat(responses).extracting(Response::result)
                 .allMatch(result -> result != null && result != BLACKLISTED);
         var winners = responses.stream().filter(r -> r.result() == SUCCESS).map(Response::user).toList();
         assertThat(winners).doesNotHaveDuplicates();
-        if (!sameUser && requiresFullStockIssuance()) {
+        if (expectsExactlyOneWinner(sameUser)) {
+            assertThat(winners).hasSize(1);
+        } else if (requiresFullStockIssuance()) {
             assertThat(winners).hasSize(STOCK);
         }
 
@@ -205,12 +211,7 @@ abstract class CouponIssueConcurrencyTest {
 
 @Order(1)
 @TestPropertySource(properties = "coupon.issue.strategy=pessimistic")
-class PessimisticCouponIssueConcurrencyTest extends CouponIssueConcurrencyTest {
-    @Override
-    void verifyStorage(long id, int remaining, List<Long> winners) {
-        assertThat(winners).isNotEmpty();
-    }
-}
+class PessimisticCouponIssueConcurrencyTest extends CouponIssueConcurrencyTest {}
 
 @Order(2)
 @TestPropertySource(properties = {"coupon.issue.strategy=optimistic", "coupon.issue.optimistic.max-retries=3"})

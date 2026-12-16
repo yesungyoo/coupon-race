@@ -3,6 +3,7 @@ package com.yesung.coupon_race;
 import com.yesung.coupon_race.coupon.application.CouponIssueService;
 import com.yesung.coupon_race.coupon.application.redis.BlacklistSyncService;
 import com.yesung.coupon_race.coupon.application.redis.RedisCouponInitializer;
+import com.yesung.coupon_race.coupon.application.redis.RedisCouponIssueWorker;
 import com.yesung.coupon_race.coupon.domain.Coupon;
 import com.yesung.coupon_race.coupon.domain.CouponIssue;
 import com.yesung.coupon_race.coupon.infrastructure.BlacklistRepository;
@@ -32,6 +33,7 @@ class RedisCouponIssueServiceTest {
     @Autowired CouponIssueService service;
     @Autowired CouponRepository coupons;
     @MockitoSpyBean CouponIssueRepository issues;
+    @MockitoSpyBean RedisCouponIssueWorker worker;
     @Autowired BlacklistRepository blacklist;
     @Autowired BlacklistSyncService sync;
     @Autowired RedisCouponInitializer initializer;
@@ -109,6 +111,21 @@ class RedisCouponIssueServiceTest {
 
         assertThat(service.issue(coupon.getId(), 1L)).isEqualTo(SUCCESS);
         verify(issues).existsByCouponIdAndUserId(coupon.getId(), 1L);
+        assertState(coupon, 9, "1");
+    }
+
+    @Test
+    void restoresRedisAndPropagatesSaveFailureWhenVerificationAlsoFails() {
+        Coupon coupon = create(10);
+        Long id = coupon.getId();
+        assertThat(service.issue(id, 1L)).isEqualTo(SUCCESS);
+        var saveFailure = new IllegalStateException("Insert failed");
+        var verificationFailure = new IllegalStateException("Lookup failed");
+        doThrow(saveFailure).when(issues).saveAndFlush(any(CouponIssue.class));
+        doThrow(verificationFailure).when(worker).isIssued(id, 2L);
+
+        assertThatThrownBy(() -> service.issue(id, 2L)).isSameAs(saveFailure);
+        assertThat(saveFailure.getSuppressed()).contains(verificationFailure);
         assertState(coupon, 9, "1");
     }
 
