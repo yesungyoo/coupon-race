@@ -4,6 +4,6 @@ spring:
 
 coupon:
   issue:
-    strategy: pessimistic
+    strategy: redis
     optimistic:
       max-retries: 3

@@ -18,7 +18,7 @@ import org.springframework.context.annotation.Import;
 public class CouponIssueConfig {
 
     @Configuration(proxyBeanMethods = false)
-    @ConditionalOnProperty(name = "coupon.issue.strategy", havingValue = "pessimistic", matchIfMissing = true)
+    @ConditionalOnProperty(name = "coupon.issue.strategy", havingValue = "pessimistic")
     @Import(PessimisticCouponIssueService.class)
     static class Pessimistic {}
 
@@ -28,7 +28,7 @@ public class CouponIssueConfig {
     static class Optimistic {}
 
     @Configuration(proxyBeanMethods = false)
-    @ConditionalOnProperty(name = "coupon.issue.strategy", havingValue = "redis")
+    @ConditionalOnProperty(name = "coupon.issue.strategy", havingValue = "redis", matchIfMissing = true)
     @Import({RedisCouponIssueService.class, RedisCouponIssueWorker.class,
             RedisCouponRepository.class, RedisCouponInitializer.class, BlacklistSyncService.class})
     static class Redis {}

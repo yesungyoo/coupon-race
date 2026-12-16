@@ -5,7 +5,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 
 @ConfigurationProperties("coupon.issue")
 public record CouponIssueProperties(
-        @DefaultValue("pessimistic") Strategy strategy,
+        @DefaultValue("redis") Strategy strategy,
         @DefaultValue Optimistic optimistic) {
 
     public enum Strategy { PESSIMISTIC, OPTIMISTIC, REDIS }
